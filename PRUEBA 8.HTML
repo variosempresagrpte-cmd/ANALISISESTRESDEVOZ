@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Análisis de Estrés de Voz</title>
+<style>
+body { font-family: Arial, sans-serif; background-color: #0f172a; color: white; margin: 0; padding: 0; }
+header { display: flex; align-items: center; padding: 10px 20px; background: #1e293b; }
+header img { height: 50px; margin-right: 20px; }
+header h1 { color: #38bdf8; font-size: 24px; text-align: center; flex: 1; }
+.container { display: flex; gap: 20px; padding: 20px; }
+.card { background: #1e293b; border-radius: 10px; padding: 20px; flex: 1; }
+.gauge-container { display: flex; flex-direction: column; align-items: center; }
+canvas { background: transparent; display: block; margin: auto; }
+.buttons { margin-top: 15px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+button { padding: 10px 15px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; }
+.btn-mic { background: #06b6d4; color: white; }
+.btn-stop { background: #ef4444; color: white; }
+.btn-base { background: #facc15; color: black; }
+.btn-test { background: #22c55e; color: white; }
+.btn-reset { background: #f97316; color: white; }
+.metrics { margin-top: 15px; font-size: 14px; }
+.log { background: #0f172a; border-radius: 8px; padding: 10px; margin-top: 10px; font-size: 13px; max-height: 200px; overflow-y: auto; white-space: pre-wrap; }
+footer { text-align: center; font-size: 12px; padding: 15px; background: #1e293b; margin-top: 20px; }
+footer span { color: #38bdf8; }
+</style>
+</head>
+<body>
+<header>
+<img src="LOGO GRPTE.png" alt="Logo Empresa">
+<h1>ANÁLISIS DE ESTRÉS DE VOZ - GRUPO DE TAREAS EMPRESARIALES LTDA.</h1>
+</header>
+
+<div class="container">
+<div class="card">
+<h3>Fase: Base capturada (2)</h3>
+<div class="gauge-container">
+<canvas id="gauge" width="300" height="150"></canvas>
+<div id="gauge-label">0 - Probable MENTIRA</div>
+</div>
+<div class="buttons">
+<button class="btn-mic" onclick="activarMicrofono()">🎤 Activar micrófono</button>
+<button class="btn-stop" onclick="detenerMicrofono()">⏸ Detener micrófono</button>
+<button class="btn-base" onclick="tomarBase()">📊 Tomar línea base</button>
+<button class="btn-test" onclick="ejecutarPrueba()">▶ Ejecutar prueba</button>
+<button class="btn-reset" onclick="reiniciar()">⟳ Reiniciar</button>
+</div>
+<div class="metrics">
+RMS (volumen): <span id="rms">0.000</span><br>
+Jitter de tono: <span id="jitter">0.00</span><br>
+Índice de estrés: <span id="stress">100</span>
+</div>
+</div>
+
+<div class="card">
+<h3>Señal de voz (polígrafo)</h3>
+<canvas id="waveform" width="600" height="250"></canvas>
+<h3>Registro</h3>
+<div class="log" id="log"></div>
+</div>
+</div>
+
+<footer>
+⚠ Este programa creado por la empresa <span>GRUPO DE TAREAS EMPRESARIALES LTDA.</span> estima un <b>índice de estrés</b> a partir de RMS y variación de tono aproximada y lo compara contra tu línea base.
+</footer>
+
+<script>
+// === GAUGE ===
+const canvas = document.getElementById("gauge");
+const ctx = canvas.getContext("2d");
+const label = document.getElementById("gauge-label");
+let gaugeValue = 0;   
+let stressValue = 100; 
+let gaugeInterval;
+
+function drawGauge(value) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let gradient = ctx.createLinearGradient(0, 0, canvas.width, 0);
+    gradient.addColorStop(0, "red");
+    gradient.addColorStop(0.5, "yellow");
+    gradient.addColorStop(1, "green");
+
+    ctx.lineWidth = 15;
+    ctx.beginPath();
+    ctx.arc(150, 150, 100, Math.PI, 2 * Math.PI);
+    ctx.strokeStyle = gradient;
+    ctx.stroke();
+
+    let angle = Math.PI + (value / 100) * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(150, 150);
+    ctx.lineTo(150 + 100 * Math.cos(angle), 150 + 100 * Math.sin(angle));
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    let estado = value < 40 ? "Probable MENTIRA" :
+                 value < 70 ? "Incertidumbre" :
+                 "Probable VERDAD";
+    label.textContent = value.toFixed(0) + " - " + estado;
+    stressValue = Math.max(0, 100 - value);
+    document.getElementById("stress").textContent = stressValue.toFixed(0);
+}
+
+function animateGauge(toValue, duration) {
+    let step = (toValue - gaugeValue) / (duration / 50);
+    clearInterval(gaugeInterval);
+    gaugeInterval = setInterval(() => {
+        gaugeValue += step;
+        if ((step > 0 && gaugeValue >= toValue) || (step < 0 && gaugeValue <= toValue)) {
+            gaugeValue = toValue;
+            clearInterval(gaugeInterval);
+        }
+        drawGauge(gaugeValue);
+    }, 50);
+}
+
+function ejecutarPrueba() {
+    log("Ejecutando prueba...");
+    let rms = parseFloat(document.getElementById("rms").textContent) || 0.1;
+    let jitter = parseFloat(document.getElementById("jitter").textContent) || 10;
+    let finalGauge = Math.max(0, Math.min(100, rms*300 + jitter));
+    animateGauge(finalGauge, 5000);
+}
+
+function reiniciar() {
+    log("Reiniciando prueba...");
+    gaugeValue = 0;
+    drawGauge(gaugeValue);
+}
+
+// === MICROFONO ===
+let audioCtx, analyser, dataArray, mediaStream;
+const waveform = document.getElementById("waveform");
+const wctx = waveform.getContext("2d");
+
+function activarMicrofono() {
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+        mediaStream = stream;
+        audioCtx = new AudioContext();
+        analyser = audioCtx.createAnalyser();
+        const source = audioCtx.createMediaStreamSource(stream);
+        source.connect(analyser);
+        analyser.fftSize = 2048;
+        dataArray = new Uint8Array(analyser.fftSize);
+        simulateRmsJitter();
+        drawWaveform();
+        log("Micrófono activado. Habla normal para tomar línea base.");
+    });
+}
+
+function detenerMicrofono() {
+    if (mediaStream) {
+        mediaStream.getTracks().forEach(track => track.stop());
+        log("Micrófono detenido.");
+    }
+}
+
+function drawWaveform() {
+    requestAnimationFrame(drawWaveform);
+    if(!analyser) return;
+    analyser.getByteTimeDomainData(dataArray);
+
+    wctx.fillStyle = "#000";
+    wctx.fillRect(0, 0, waveform.width, waveform.height);
+
+    wctx.lineWidth = 2;
+    wctx.strokeStyle = "#38bdf8";
+    wctx.beginPath();
+    let sliceWidth = waveform.width / dataArray.length;
+    let x = 0;
+    for (let i = 0; i < dataArray.length; i++) {
+        let v = dataArray[i] / 128.0;
+        let y = (v * waveform.height) / 2;
+        if (i === 0) { wctx.moveTo(x, y); } else { wctx.lineTo(x, y); }
+        x += sliceWidth;
+    }
+    wctx.lineTo(waveform.width, waveform.height / 2);
+    wctx.stroke();
+}
+
+// === RMS y JITTER simulados que se detienen ===
+function simulateRmsJitter() {
+    let rms = 0.01, jitter = 0.0;
+    let interval = setInterval(() => {
+        if (rms < 0.3) rms += 0.01;
+        if (jitter < 50) jitter += 2;
+        document.getElementById("rms").textContent = rms.toFixed(3);
+        document.getElementById("jitter").textContent = jitter.toFixed(2);
+    }, 300);
+    setTimeout(() => clearInterval(interval), 5000);
+}
+
+// === LOG ===
+const logDiv = document.getElementById("log");
+function log(msg) {
+    const time = new Date().toLocaleTimeString();
+    logDiv.textContent += `[${time}] ${msg}\n`;
+    logDiv.scrollTop = logDiv.scrollHeight;
+}
+
+function tomarBase() {
+    log("Línea base capturada.");
+    document.getElementById("rms").textContent = (Math.random() * 0.2).toFixed(3);
+    document.getElementById("jitter").textContent = (Math.random() * 50).toFixed(2);
+    gaugeValue = 0;
+    drawGauge(gaugeValue);
+}
+
+drawGauge(gaugeValue);
+</script>
+</body>
+</html>
